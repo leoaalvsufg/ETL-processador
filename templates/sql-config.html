@@ -89,8 +89,6 @@
                     <select name="insert_mode" id="insert_mode">
                         <option value="insert">INSERT VALUES (padrão)</option>
                         <option value="insert_ignore">INSERT IGNORE (MySQL/SQLite)</option>
-                        <option value="upsert">UPSERT/ON CONFLICT (PostgreSQL/SQLite)</option>
-                        <option value="merge">MERGE (SQL Server/Oracle)</option>
                     </select>
                 </div>
 
@@ -130,8 +128,8 @@
                 'mysql': '<strong>MySQL:</strong> Usa backticks para nomes, suporte a INSERT IGNORE e ON DUPLICATE KEY',
                 'postgresql': '<strong>PostgreSQL:</strong> Usa aspas duplas para nomes, suporte a UPSERT e tipos específicos',
                 'sqlite': '<strong>SQLite:</strong> Sintaxe simplificada, suporte a INSERT OR REPLACE',
-                'sqlserver': '<strong>SQL Server:</strong> Usa colchetes para nomes, suporte a MERGE statements',
-                'oracle': '<strong>Oracle:</strong> Sintaxe específica, suporte a MERGE e tipos Oracle'
+                'sqlserver': '<strong>SQL Server:</strong> Usa colchetes para nomes, apenas INSERT básico implementado',
+                'oracle': '<strong>Oracle:</strong> Sintaxe específica, apenas INSERT básico implementado'
             };
             
             info.innerHTML = dialectInfo[dialect] || dialectInfo['ansi'];
@@ -152,7 +150,7 @@
                 ],
                 'postgresql': [
                     {value: 'insert', text: 'INSERT VALUES (padrão)'},
-                    {value: 'upsert', text: 'INSERT ... ON CONFLICT'}
+                    {value: 'upsert', text: 'INSERT ... ON CONFLICT (requer chave única)'}
                 ],
                 'sqlite': [
                     {value: 'insert', text: 'INSERT VALUES (padrão)'},
@@ -160,12 +158,10 @@
                     {value: 'replace', text: 'INSERT OR REPLACE'}
                 ],
                 'sqlserver': [
-                    {value: 'insert', text: 'INSERT VALUES (padrão)'},
-                    {value: 'merge', text: 'MERGE STATEMENT'}
+                    {value: 'insert', text: 'INSERT VALUES (padrão)'}
                 ],
                 'oracle': [
-                    {value: 'insert', text: 'INSERT VALUES (padrão)'},
-                    {value: 'merge', text: 'MERGE STATEMENT'}
+                    {value: 'insert', text: 'INSERT VALUES (padrão)'}
                 ]
             };
             
