@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Configurar Geração de SQL</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🗄️ Configurar Geração de SQL</h1>
+            <p>Configure como deseja gerar o SQL para seus dados processados</p>
+        </header>
+
+        {% if error %}
+        <div class="error-message">
+            <strong>❌ Erro:</strong> {{ error }}
+        </div>
+        {% endif %}
+
+        <div class="config-section">
+            <h2>📋 Informações da Tabela</h2>
+            <div class="summary-grid">
+                <div class="summary-item">
+                    <span class="summary-label">📊 Dados:</span>
+                    <span class="summary-value">{{ shape[0] }} linhas × {{ shape[1] }} colunas</span>
+                </div>
+                <div class="summary-item">
+                    <span class="summary-label">📋 Colunas:</span>
+                    <span class="summary-value">{{ columns | join(', ') }}</span>
+                </div>
+            </div>
+        </div>
+
+        <form method="POST" action="/generate-sql" id="sqlConfigForm">
+            <div class="config-section">
+                <h2>🏗️ Configurações de Tabela</h2>
+                
+                <div class="form-group">
+                    <label for="table_name">📝 Nome da Tabela:</label>
+                    <input type="text" id="table_name" name="table_name" 
+                           value="dados_processados" required 
+                           pattern="[a-zA-Z_][a-zA-Z0-9_]*"
+                           title="Use apenas letras, números e underscore. Deve começar com letra ou underscore.">
+                    <small>Nome deve seguir convenções SQL (letras, números, underscore)</small>
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" name="create_table" id="create_table" checked>
+                        🏗️ Incluir comando CREATE TABLE (estrutura da tabela)
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" name="drop_table" id="drop_table">
+                        🗑️ Incluir comando DROP TABLE IF EXISTS (apagar tabela existente)
+                    </label>
+                </div>
+            </div>
+
+            <div class="config-section">
+                <h2>⚙️ Formato SQL</h2>
+                
+                <div class="form-group">
+                    <label for="sql_dialect">🗄️ Dialeto SQL:</label>
+                    <select name="sql_dialect" id="sql_dialect" onchange="updateDialectInfo()">
+                        <option value="ansi">ANSI SQL (Padrão)</option>
+                        <option value="mysql">MySQL</option>
+                        <option value="postgresql">PostgreSQL</option>
+                        <option value="sqlite">SQLite</option>
+                        <option value="sqlserver">SQL Server</option>
+                        <option value="oracle">Oracle</option>
+                    </select>
+                </div>
+
+                <div id="dialect-info" class="preview-info">
+                    <strong>ANSI SQL:</strong> Formato SQL padrão, compatível com a maioria dos bancos de dados
+                </div>
+            </div>
+
+            <div class="config-section">
+                <h2>📤 Opções de Dados</h2>
+                
+                <div class="form-group">
+                    <label for="insert_mode">📥 Modo de Inserção:</label>
+                    <select name="insert_mode" id="insert_mode">
+                        <option value="insert">INSERT VALUES (padrão)</option>
+                        <option value="insert_ignore">INSERT IGNORE (MySQL/SQLite)</option>
+                        <option value="upsert">UPSERT/ON CONFLICT (PostgreSQL/SQLite)</option>
+                        <option value="merge">MERGE (SQL Server/Oracle)</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="batch_size">📦 Tamanho do Lote (registros por INSERT):</label>
+                    <input type="number" id="batch_size" name="batch_size" 
+                           value="100" min="1" max="1000" required>
+                    <small>Menor = mais compatível, Maior = mais eficiente</small>
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" name="add_comments" id="add_comments" checked>
+                        💬 Incluir comentários explicativos no SQL
+                    </label>
+                </div>
+            </div>
+
+            <div class="actions">
+                <button type="button" onclick="history.back()" class="btn-secondary">
+                    ← Voltar
+                </button>
+                <button type="submit" class="btn-primary">
+                    🚀 Gerar e Baixar SQL
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <script>
+        function updateDialectInfo() {
+            const dialect = document.getElementById('sql_dialect').value;
+            const info = document.getElementById('dialect-info');
+            
+            const dialectInfo = {
+                'ansi': '<strong>ANSI SQL:</strong> Formato SQL padrão, compatível com a maioria dos bancos de dados',
+                'mysql': '<strong>MySQL:</strong> Usa backticks para nomes, suporte a INSERT IGNORE e ON DUPLICATE KEY',
+                'postgresql': '<strong>PostgreSQL:</strong> Usa aspas duplas para nomes, suporte a UPSERT e tipos específicos',
+                'sqlite': '<strong>SQLite:</strong> Sintaxe simplificada, suporte a INSERT OR REPLACE',
+                'sqlserver': '<strong>SQL Server:</strong> Usa colchetes para nomes, suporte a MERGE statements',
+                'oracle': '<strong>Oracle:</strong> Sintaxe específica, suporte a MERGE e tipos Oracle'
+            };
+            
+            info.innerHTML = dialectInfo[dialect] || dialectInfo['ansi'];
+            
+            // Atualizar opções de inserção baseadas no dialeto
+            const insertMode = document.getElementById('insert_mode');
+            const currentValue = insertMode.value;
+            insertMode.innerHTML = '';
+            
+            const insertOptions = {
+                'ansi': [
+                    {value: 'insert', text: 'INSERT VALUES (padrão)'}
+                ],
+                'mysql': [
+                    {value: 'insert', text: 'INSERT VALUES (padrão)'},
+                    {value: 'insert_ignore', text: 'INSERT IGNORE'},
+                    {value: 'replace', text: 'REPLACE INTO'}
+                ],
+                'postgresql': [
+                    {value: 'insert', text: 'INSERT VALUES (padrão)'},
+                    {value: 'upsert', text: 'INSERT ... ON CONFLICT'}
+                ],
+                'sqlite': [
+                    {value: 'insert', text: 'INSERT VALUES (padrão)'},
+                    {value: 'insert_ignore', text: 'INSERT OR IGNORE'},
+                    {value: 'replace', text: 'INSERT OR REPLACE'}
+                ],
+                'sqlserver': [
+                    {value: 'insert', text: 'INSERT VALUES (padrão)'},
+                    {value: 'merge', text: 'MERGE STATEMENT'}
+                ],
+                'oracle': [
+                    {value: 'insert', text: 'INSERT VALUES (padrão)'},
+                    {value: 'merge', text: 'MERGE STATEMENT'}
+                ]
+            };
+            
+            const options = insertOptions[dialect] || insertOptions['ansi'];
+            options.forEach(option => {
+                const optionElement = document.createElement('option');
+                optionElement.value = option.value;
+                optionElement.text = option.text;
+                insertMode.appendChild(optionElement);
+            });
+            
+            // Restaurar valor se ainda disponível
+            if (Array.from(insertMode.options).some(opt => opt.value === currentValue)) {
+                insertMode.value = currentValue;
+            }
+        }
+
+        // Inicializar
+        updateDialectInfo();
+    </script>
+</body>
+</html>

@@ -4,6 +4,8 @@ import os
 from werkzeug.utils import secure_filename
 import io
 import json
+import re
+from datetime import datetime
 
 app = Flask(__name__)
 app.secret_key = os.urandom(24)
@@ -273,6 +275,402 @@ def download_processed():
         
     except Exception as e:
         return f"Erro ao gerar download: {str(e)}", 500
+
+@app.route('/sql-config')
+def sql_config():
+    """Página de configuração para geração de SQL"""
+    if 'processed_file' not in session:
+        return redirect(url_for('index'))
+    
+    columns = session.get('processed_columns', [])
+    shape = session.get('data_shape', (0, 0))
+    
+    return render_template('sql-config.html',
+                         columns=columns,
+                         shape=shape)
+
+@app.route('/generate-sql', methods=['POST'])
+def generate_sql():
+    """Gerar e baixar arquivo SQL"""
+    if 'processed_file' not in session:
+        return redirect(url_for('index'))
+    
+    try:
+        # Carregar dados processados
+        temp_file = session['processed_file']
+        if not os.path.exists(temp_file):
+            return "Arquivo processado não encontrado", 404
+        
+        df = pd.read_csv(temp_file)
+        
+        # Parâmetros de configuração
+        table_name = request.form.get('table_name', 'dados_processados')
+        sql_dialect = request.form.get('sql_dialect', 'ansi')
+        create_table = request.form.get('create_table') == 'on'
+        drop_table = request.form.get('drop_table') == 'on'
+        insert_mode = request.form.get('insert_mode', 'insert')
+        batch_size = int(request.form.get('batch_size', 100))
+        add_comments = request.form.get('add_comments') == 'on'
+        
+        # Validar nome da tabela e configurações
+        if not re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', table_name):
+            return render_template('sql-config.html',
+                                 columns=session.get('processed_columns', []),
+                                 shape=session.get('data_shape', (0, 0)),
+                                 error='Nome da tabela inválido')
+        
+        if batch_size <= 0 or batch_size > 1000:
+            return render_template('sql-config.html',
+                                 columns=session.get('processed_columns', []),
+                                 shape=session.get('data_shape', (0, 0)),
+                                 error='Tamanho do lote deve ser entre 1 e 1000')
+        
+        # Validar modo de inserção para o dialeto
+        valid_modes = get_valid_insert_modes(sql_dialect)
+        if insert_mode not in valid_modes:
+            return render_template('sql-config.html',
+                                 columns=session.get('processed_columns', []),
+                                 shape=session.get('data_shape', (0, 0)),
+                                 error=f'Modo de inserção "{insert_mode}" não suportado para {sql_dialect}')
+        
+        # Gerar SQL
+        sql_content = generate_sql_content(df, table_name, sql_dialect, 
+                                         create_table, drop_table, insert_mode,
+                                         batch_size, add_comments)
+        
+        # Criar resposta de download
+        response = make_response(sql_content)
+        filename = f"{table_name}_{sql_dialect}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.sql"
+        response.headers["Content-Disposition"] = f"attachment; filename={filename}"
+        response.headers["Content-type"] = "application/sql"
+        response.headers["Cache-Control"] = "no-cache"
+        
+        return response
+        
+    except Exception as e:
+        return render_template('sql-config.html',
+                             columns=session.get('processed_columns', []),
+                             shape=session.get('data_shape', (0, 0)),
+                             error=f'Erro ao gerar SQL: {str(e)}')
+
+def get_valid_insert_modes(dialect):
+    """Retornar modos de inserção válidos para cada dialeto"""
+    modes = {
+        'ansi': ['insert'],
+        'mysql': ['insert', 'insert_ignore', 'replace'],
+        'postgresql': ['insert', 'upsert'],
+        'sqlite': ['insert', 'insert_ignore', 'replace'],
+        'sqlserver': ['insert'],  # MERGE removido - não implementado
+        'oracle': ['insert']      # MERGE removido - não implementado
+    }
+    return modes.get(dialect, ['insert'])
+
+def generate_sql_content(df, table_name, dialect, create_table, drop_table, 
+                        insert_mode, batch_size, add_comments):
+    """Gerar conteúdo SQL baseado nos parâmetros"""
+    sql_parts = []
+    
+    if add_comments:
+        sql_parts.append(f"-- SQL gerado automaticamente em {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        sql_parts.append(f"-- Tabela: {table_name}")
+        sql_parts.append(f"-- Dialeto: {dialect.upper()}")
+        sql_parts.append(f"-- Registros: {len(df)}")
+        sql_parts.append("")
+    
+    # DROP TABLE se solicitado
+    if drop_table:
+        if dialect in ['mysql', 'postgresql', 'sqlite']:
+            sql_parts.append(f"DROP TABLE IF EXISTS {quote_identifier(table_name, dialect)};")
+        elif dialect == 'sqlserver':
+            sql_parts.append(f"IF OBJECT_ID('{table_name}', 'U') IS NOT NULL DROP TABLE {quote_identifier(table_name, dialect)};")
+        elif dialect == 'oracle':
+            sql_parts.append(f"DROP TABLE {quote_identifier(table_name, dialect)} CASCADE CONSTRAINTS;")
+        else:  # ansi - usar sintaxe padrão sem IF EXISTS
+            sql_parts.append(f"-- DROP TABLE {quote_identifier(table_name, dialect)};  -- Descomente se necessário")
+        sql_parts.append("")
+    
+    # CREATE TABLE se solicitado
+    if create_table:
+        create_sql = generate_create_table_sql(df, table_name, dialect, add_comments)
+        sql_parts.append(create_sql)
+        sql_parts.append("")
+    
+    # INSERT statements
+    if add_comments:
+        sql_parts.append(f"-- Inserção de dados ({len(df)} registros)")
+    
+    insert_sql = generate_insert_sql(df, table_name, dialect, insert_mode, batch_size)
+    sql_parts.extend(insert_sql)
+    
+    if add_comments:
+        sql_parts.append("")
+        sql_parts.append("-- Fim do script")
+    
+    return "\n".join(sql_parts)
+
+def generate_create_table_sql(df, table_name, dialect, add_comments):
+    """Gerar SQL CREATE TABLE"""
+    columns_sql = []
+    
+    for col in df.columns:
+        col_type = infer_sql_type(df[col], dialect)
+        quoted_col = quote_identifier(col, dialect)
+        columns_sql.append(f"    {quoted_col} {col_type}")
+    
+    if add_comments:
+        table_sql = f"-- Estrutura da tabela {table_name}\n"
+    else:
+        table_sql = ""
+    
+    quoted_table = quote_identifier(table_name, dialect)
+    table_sql += f"CREATE TABLE {quoted_table} (\n"
+    table_sql += ",\n".join(columns_sql)
+    table_sql += "\n);"
+    
+    return table_sql
+
+def generate_insert_sql(df, table_name, dialect, insert_mode, batch_size):
+    """Gerar SQL INSERT statements"""
+    sql_parts = []
+    quoted_table = quote_identifier(table_name, dialect)
+    quoted_columns = [quote_identifier(col, dialect) for col in df.columns]
+    columns_list = f"({', '.join(quoted_columns)})"
+    
+    # Preparar comando INSERT baseado no modo
+    if insert_mode == 'insert_ignore' and dialect == 'mysql':
+        insert_cmd = f"INSERT IGNORE INTO {quoted_table} {columns_list} VALUES"
+    elif insert_mode == 'insert_ignore' and dialect == 'sqlite':
+        insert_cmd = f"INSERT OR IGNORE INTO {quoted_table} {columns_list} VALUES"
+    elif insert_mode == 'replace' and dialect in ['mysql', 'sqlite']:
+        if dialect == 'mysql':
+            insert_cmd = f"REPLACE INTO {quoted_table} {columns_list} VALUES"
+        else:  # sqlite
+            insert_cmd = f"INSERT OR REPLACE INTO {quoted_table} {columns_list} VALUES"
+    elif insert_mode == 'upsert' and dialect == 'postgresql':
+        insert_cmd = f"INSERT INTO {quoted_table} {columns_list} VALUES"
+        # UPSERT será adicionado depois
+    else:
+        insert_cmd = f"INSERT INTO {quoted_table} {columns_list} VALUES"
+    
+    # Processar dados em lotes
+    for i in range(0, len(df), batch_size):
+        batch = df.iloc[i:i + batch_size]
+        values_list = []
+        
+        for _, row in batch.iterrows():
+            values = []
+            for col in df.columns:
+                value = row[col]
+                values.append(format_sql_value(value, dialect))
+            values_list.append(f"({', '.join(values)})")
+        
+        batch_sql = f"{insert_cmd}\n    " + ",\n    ".join(values_list) + ";"
+        
+        # Adicionar cláusulas específicas do dialeto
+        if insert_mode == 'upsert' and dialect == 'postgresql':
+            # AVISO: UPSERT requer uma constraint UNIQUE ou PRIMARY KEY
+            batch_sql = batch_sql[:-1]  # Remove semicolon
+            batch_sql += f"\n-- AVISO: Este UPSERT assume que {quoted_columns[0]} é chave única";
+            batch_sql += f"\n-- Se não houver constraint UNIQUE/PRIMARY KEY, este comando falhará";
+            batch_sql += f"\nON CONFLICT ({quoted_columns[0]}) DO NOTHING;"
+        
+        sql_parts.append(batch_sql)
+    
+    return sql_parts
+
+def quote_identifier(identifier, dialect):
+    """Colocar aspas nos identificadores baseado no dialeto com escape adequado"""
+    # Sanitizar nome de identificador para caracteres seguros
+    safe_identifier = re.sub(r'[^a-zA-Z0-9_]', '_', str(identifier))
+    if not re.match(r'^[a-zA-Z_]', safe_identifier):
+        safe_identifier = 'col_' + safe_identifier
+    
+    if dialect == 'mysql':
+        # Escapar backticks internos
+        escaped = safe_identifier.replace('`', '``')
+        return f"`{escaped}`"
+    elif dialect == 'postgresql':
+        # Escapar aspas duplas internas
+        escaped = safe_identifier.replace('"', '""')
+        return f'"{escaped}"'
+    elif dialect == 'sqlserver':
+        # Escapar colchetes internos
+        escaped = safe_identifier.replace(']', ']]')
+        return f"[{escaped}]"
+    elif dialect == 'oracle':
+        # Escapar aspas duplas internas e converter para uppercase
+        escaped = safe_identifier.upper().replace('"', '""')
+        return f'"{escaped}"'
+    else:  # ansi, sqlite
+        escaped = safe_identifier.replace('"', '""')
+        return f'"{escaped}"'
+
+def infer_sql_type(series, dialect):
+    """Inferir tipo SQL baseado na série pandas com melhor precisão"""
+    import pandas.api.types as types
+    
+    # Verificar se é datetime
+    if types.is_datetime64_any_dtype(series):
+        if dialect == 'mysql':
+            return 'DATETIME'
+        elif dialect == 'postgresql':
+            return 'TIMESTAMP'
+        elif dialect == 'sqlserver':
+            return 'DATETIME2'
+        elif dialect == 'oracle':
+            return 'TIMESTAMP'
+        else:  # ansi, sqlite
+            return 'TIMESTAMP'
+    
+    # Verificar se é inteiro
+    elif types.is_integer_dtype(series):
+        # Verificar tamanho do inteiro
+        max_val = series.abs().max() if not series.empty else 0
+        if pd.isna(max_val) or max_val <= 2147483647:  # 32-bit int
+            if dialect == 'mysql':
+                return 'INT'
+            elif dialect == 'postgresql':
+                return 'INTEGER'
+            elif dialect == 'sqlserver':
+                return 'INT'
+            elif dialect == 'oracle':
+                return 'NUMBER(10)'
+            else:  # ansi, sqlite
+                return 'INTEGER'
+        else:  # big int needed
+            if dialect == 'mysql':
+                return 'BIGINT'
+            elif dialect == 'postgresql':
+                return 'BIGINT'
+            elif dialect == 'sqlserver':
+                return 'BIGINT'
+            elif dialect == 'oracle':
+                return 'NUMBER(19)'
+            else:  # ansi, sqlite
+                return 'BIGINT'
+    
+    # Verificar se é float
+    elif types.is_float_dtype(series):
+        # Tentar inferir precisão baseada nos dados
+        if not series.empty:
+            # Calcular precisão decimal necessária
+            str_values = series.dropna().astype(str)
+            decimal_places = str_values.str.split('.').str[1].str.len()
+            max_decimal = decimal_places.max() if not decimal_places.empty else 2
+            max_decimal = min(max(max_decimal, 2), 6)  # Entre 2 e 6 casas decimais
+            
+            total_digits = max(10, max_decimal + 4)
+        else:
+            max_decimal = 2
+            total_digits = 10
+            
+        if dialect == 'mysql':
+            return f'DECIMAL({total_digits},{max_decimal})'
+        elif dialect == 'postgresql':
+            return f'NUMERIC({total_digits},{max_decimal})'
+        elif dialect == 'sqlserver':
+            return f'DECIMAL({total_digits},{max_decimal})'
+        elif dialect == 'oracle':
+            return f'NUMBER({total_digits},{max_decimal})'
+        else:  # ansi, sqlite
+            return f'DECIMAL({total_digits},{max_decimal})'
+    
+    # Verificar se é boolean
+    elif types.is_bool_dtype(series):
+        if dialect == 'mysql':
+            return 'TINYINT(1)'
+        elif dialect == 'postgresql':
+            return 'BOOLEAN'
+        elif dialect == 'sqlserver':
+            return 'BIT'
+        elif dialect == 'oracle':
+            return 'NUMBER(1)'
+        else:  # ansi, sqlite
+            return 'BOOLEAN'
+    
+    # Tipo texto (padrão)
+    else:
+        if not series.empty:
+            max_length = series.astype(str).str.len().max()
+            if pd.isna(max_length):
+                max_length = 50
+        else:
+            max_length = 50
+        
+        # Usar um tamanho adequado baseado nos dados
+        if max_length <= 255:
+            text_length = max(50, min(255, int(max_length * 1.5)))
+        elif max_length <= 65535:
+            text_length = 'TEXT'
+        else:
+            text_length = 'LONGTEXT'
+        
+        if isinstance(text_length, int):
+            if dialect == 'mysql':
+                return f'VARCHAR({text_length})'
+            elif dialect == 'postgresql':
+                return f'VARCHAR({text_length})'
+            elif dialect == 'sqlserver':
+                return f'NVARCHAR({text_length})'
+            elif dialect == 'oracle':
+                return f'VARCHAR2({text_length})'
+            else:  # ansi, sqlite
+                return f'VARCHAR({text_length})'
+        else:
+            # Para campos de texto longos
+            if dialect == 'mysql':
+                return 'TEXT'
+            elif dialect == 'postgresql':
+                return 'TEXT'
+            elif dialect == 'sqlserver':
+                return 'NTEXT'
+            elif dialect == 'oracle':
+                return 'CLOB'
+            else:  # ansi, sqlite
+                return 'TEXT'
+
+def format_sql_value(value, dialect):
+    """Formatar valor para SQL com escape adequado"""
+    if pd.isna(value) or value is None:
+        return 'NULL'
+    
+    if isinstance(value, (int, float)):
+        if pd.isna(value):
+            return 'NULL'
+        # Verificar se é infinito ou NaN
+        if pd.isinf(value) or pd.isna(value):
+            return 'NULL'
+        return str(value)
+    
+    if isinstance(value, bool):
+        if dialect in ['mysql', 'sqlite']:
+            return '1' if value else '0'
+        else:
+            return 'TRUE' if value else 'FALSE'
+    
+    # Verificar se é datetime/timestamp
+    if hasattr(value, 'isoformat'):  # pandas Timestamp, datetime
+        try:
+            # Formatar como ISO 8601
+            iso_value = value.isoformat()
+            return f"'{iso_value}'"
+        except:
+            pass  # Fall back to string conversion
+    
+    # Tratar como string
+    str_value = str(value)
+    # Escapar caracteres perigosos
+    str_value = str_value.replace('\\', '\\\\')
+    str_value = str_value.replace("'", "''")
+    str_value = str_value.replace('\r', '\\r')
+    str_value = str_value.replace('\n', '\\n')
+    str_value = str_value.replace('\t', '\\t')
+    
+    # Limitar tamanho para evitar SQL muito grande
+    if len(str_value) > 8000:
+        str_value = str_value[:8000]
+    
+    return f"'{str_value}'"
 
 @app.route('/clear')
 def clear_session():

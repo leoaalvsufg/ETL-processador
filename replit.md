@@ -54,6 +54,14 @@ Preferred communication style: Simple, everyday language.
 - **Latin-1/ISO-8859-1**: Legacy encoding support for older files
 - **Windows-1252**: Windows-specific encoding compatibility
 
+### SQL Generation Feature (NEW)
+- **Multi-Database Support**: Generate SQL for ANSI, MySQL, PostgreSQL, SQLite, SQL Server, and Oracle
+- **Table Structure Generation**: Automatic CREATE TABLE with inferred data types
+- **Data Insertion**: Configurable INSERT statements with batch processing
+- **Advanced Options**: DROP TABLE, UPSERT/conflict resolution, custom batch sizes
+- **Security**: Robust identifier escaping and value sanitization to prevent SQL injection
+- **Type Inference**: Intelligent column type detection based on actual data content
+
 ### Browser Compatibility
 - **Modern Browsers**: CSS Grid and Flexbox support required
 - **File API**: HTML5 file input for client-side file selection
