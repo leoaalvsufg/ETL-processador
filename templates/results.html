@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Resultados do Processamento</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>✅ Processamento Concluído</h1>
+        </header>
+
+        <div class="summary-section">
+            <h2>📊 Resumo dos Dados</h2>
+            <div class="summary-grid">
+                <div class="summary-item">
+                    <span class="summary-label">📏 Dimensões:</span>
+                    <span class="summary-value">{{ shape[0] }} linhas × {{ shape[1] }} colunas</span>
+                </div>
+                <div class="summary-item">
+                    <span class="summary-label">🌐 Codificação:</span>
+                    <span class="summary-value">{{ encoding }}</span>
+                </div>
+                <div class="summary-item">
+                    <span class="summary-label">📋 Colunas:</span>
+                    <span class="summary-value">{{ columns | join(', ') }}</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="actions-section">
+            <h2>🎯 Ações</h2>
+            <div class="actions">
+                <a href="/download" class="btn-primary">
+                    💾 Baixar CSV Processado
+                </a>
+                <a href="/configure" class="btn-secondary">
+                    ⚙️ Reconfigurar
+                </a>
+                <a href="/" class="btn-secondary">
+                    🔄 Processar Novo Arquivo
+                </a>
+                <a href="/clear" class="btn-warning">
+                    🗑️ Limpar Sessão
+                </a>
+            </div>
+        </div>
+
+        <div class="preview-section">
+            <h2>👀 Preview dos Dados (primeiras 50 linhas)</h2>
+            <div class="table-controls">
+                <button onclick="toggleFullscreen()" id="fullscreenBtn" class="btn-small">
+                    🔍 Tela Cheia
+                </button>
+                <span class="data-info">
+                    Mostrando {{ preview_data.__len__() }} de {{ shape[0] }} linhas
+                </span>
+            </div>
+            
+            <div id="table-container" class="table-container">
+                {% if preview_data is not none and not preview_data.empty %}
+                    <div class="table-wrapper">
+                        {{ preview_data.to_html(classes='data-table', table_id='results-table', escape=True) | safe }}
+                    </div>
+                {% else %}
+                    <div class="no-data">
+                        ❌ Nenhum dado para mostrar
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="data-info-section">
+            <h2>📈 Informações Detalhadas</h2>
+            <div class="info-tabs">
+                <button class="tab-btn active" onclick="showTab('columns')">Colunas</button>
+                <button class="tab-btn" onclick="showTab('types')">Tipos de Dados</button>
+                <button class="tab-btn" onclick="showTab('stats')">Estatísticas</button>
+            </div>
+            
+            <div id="columns-tab" class="tab-content active">
+                <div class="columns-grid">
+                    {% for col in columns %}
+                    <div class="column-info">
+                        <span class="column-name">{{ col }}</span>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            
+            <div id="types-tab" class="tab-content">
+                <div class="types-info">
+                    {% if preview_data is not none and not preview_data.empty %}
+                        {% for col in preview_data.columns %}
+                        <div class="type-info">
+                            <span class="type-column">{{ col }}:</span>
+                            <span class="type-value">{{ preview_data[col].dtype }}</span>
+                        </div>
+                        {% endfor %}
+                    {% endif %}
+                </div>
+            </div>
+            
+            <div id="stats-tab" class="tab-content">
+                <div class="stats-info">
+                    {% if preview_data is not none and not preview_data.empty %}
+                        <p><strong>Total de linhas:</strong> {{ shape[0] }}</p>
+                        <p><strong>Total de colunas:</strong> {{ shape[1] }}</p>
+                        <p><strong>Memória estimada:</strong> ~{{ "%.2f"|format((shape[0] * shape[1] * 8) / 1024 / 1024) }} MB</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function toggleFullscreen() {
+            const container = document.getElementById('table-container');
+            const btn = document.getElementById('fullscreenBtn');
+            
+            if (container.classList.contains('fullscreen')) {
+                container.classList.remove('fullscreen');
+                btn.textContent = '🔍 Tela Cheia';
+                document.body.style.overflow = '';
+            } else {
+                container.classList.add('fullscreen');
+                btn.textContent = '❌ Sair Tela Cheia';
+                document.body.style.overflow = 'hidden';
+            }
+        }
+        
+        function showTab(tabName) {
+            // Ocultar todas as abas
+            document.querySelectorAll('.tab-content').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('active');
+            });
+            
+            // Mostrar aba selecionada
+            document.getElementById(tabName + '-tab').classList.add('active');
+            event.target.classList.add('active');
+        }
+        
+        // Fechar tela cheia com ESC
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                const container = document.getElementById('table-container');
+                if (container.classList.contains('fullscreen')) {
+                    toggleFullscreen();
+                }
+            }
+        });
+    </script>
+</body>
+</html>

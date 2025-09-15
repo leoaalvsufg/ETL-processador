@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Configurar Processamento - {{ filename }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>⚙️ Configurar Processamento</h1>
+            <p>Arquivo: <strong>{{ filename }}</strong></p>
+        </header>
+
+        {% if error %}
+        <div class="error-message">
+            <strong>❌ Erro:</strong> {{ error }}
+        </div>
+        {% endif %}
+
+        <form method="POST" action="/process" id="configForm">
+            <div class="config-section">
+                <h2>📝 Configurações Básicas</h2>
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="delimiter">🔧 Delimitador:</label>
+                        <select name="delimiter" id="delimiter" onchange="previewData()">
+                            <option value="comma">Vírgula (,)</option>
+                            <option value="semicolon">Ponto e vírgula (;)</option>
+                            <option value="tab">Tabulação</option>
+                            <option value="pipe">Pipe (|)</option>
+                        </select>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="encoding">🌐 Codificação:</label>
+                        <select name="encoding" id="encoding" onchange="previewData()">
+                            <option value="utf-8">UTF-8</option>
+                            <option value="latin-1">Latin-1</option>
+                            <option value="iso-8859-1">ISO-8859-1</option>
+                            <option value="cp1252">Windows-1252</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" name="has_header" id="has_header" checked onchange="previewData()">
+                        📋 Arquivo possui cabeçalho
+                    </label>
+                </div>
+            </div>
+
+            <div id="preview" class="preview-section">
+                <h2>👀 Preview dos Dados</h2>
+                <div id="preview-content">Carregando preview...</div>
+                <div id="preview-info" class="preview-info"></div>
+            </div>
+
+            <div id="column-selection" class="config-section" style="display: none;">
+                <h2>📊 Seleção e Ordenação de Colunas</h2>
+                <p>Selecione as colunas que deseja processar e arraste para reordenar:</p>
+                <div id="column-checkboxes" class="column-list"></div>
+                <div id="column-order" class="column-order">
+                    <h3>🔄 Ordem das Colunas:</h3>
+                    <ul id="sortable-columns"></ul>
+                </div>
+            </div>
+
+            <div id="data-format" class="config-section" style="display: none;">
+                <h2>🎯 Formatação de Dados</h2>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="date_columns">📅 Colunas de Data:</label>
+                        <div id="date-columns" class="checkbox-group"></div>
+                    </div>
+                    <div class="form-group">
+                        <label for="numeric_columns">🔢 Colunas Numéricas:</label>
+                        <div id="numeric-columns" class="checkbox-group"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="actions">
+                <button type="button" onclick="window.history.back()" class="btn-secondary">
+                    ← Voltar
+                </button>
+                <button type="submit" class="btn-primary" id="processBtn" disabled>
+                    🚀 Processar Dados
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <script>
+        let currentColumns = [];
+        
+        function previewData() {
+            const delimiter = document.getElementById('delimiter').value;
+            const hasHeader = document.getElementById('has_header').checked;
+            const encoding = document.getElementById('encoding').value;
+            
+            document.getElementById('preview-content').innerHTML = 'Carregando...';
+            
+            fetch('/preview', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    delimiter: delimiter,
+                    has_header: hasHeader,
+                    encoding: encoding
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    const errorDiv = document.createElement('div');
+                    errorDiv.className = 'error-message';
+                    errorDiv.textContent = '❌ ' + data.error;
+                    document.getElementById('preview-content').innerHTML = '';
+                    document.getElementById('preview-content').appendChild(errorDiv);
+                    document.getElementById('processBtn').disabled = true;
+                    return;
+                }
+                
+                currentColumns = data.columns;
+                
+                // Mostrar preview da tabela usando DOM para prevenir XSS
+                const wrapper = document.createElement('div');
+                wrapper.className = 'table-wrapper';
+                
+                const table = document.createElement('table');
+                table.className = 'preview-table';
+                
+                const thead = document.createElement('thead');
+                const headerRow = document.createElement('tr');
+                data.columns.forEach(col => {
+                    const th = document.createElement('th');
+                    th.textContent = col;
+                    headerRow.appendChild(th);
+                });
+                thead.appendChild(headerRow);
+                table.appendChild(thead);
+                
+                const tbody = document.createElement('tbody');
+                data.data.forEach(row => {
+                    const tr = document.createElement('tr');
+                    data.columns.forEach(col => {
+                        const td = document.createElement('td');
+                        const value = row[col] || '';
+                        const displayValue = String(value).substring(0, 50) + (String(value).length > 50 ? '...' : '');
+                        td.textContent = displayValue;
+                        tr.appendChild(td);
+                    });
+                    tbody.appendChild(tr);
+                });
+                table.appendChild(tbody);
+                wrapper.appendChild(table);
+                
+                document.getElementById('preview-content').innerHTML = '';
+                document.getElementById('preview-content').appendChild(wrapper);
+                
+                // Informações do preview
+                document.getElementById('preview-info').innerHTML = 
+                    `📊 <strong>${data.shape[0]}</strong> linhas, <strong>${data.shape[1]}</strong> colunas | 
+                     Encoding: <strong>${data.encoding_used}</strong>`;
+                
+                // Atualizar seleção de colunas
+                updateColumnSelection(data.columns, data.dtypes);
+                
+                // Habilitar botão de processar
+                document.getElementById('processBtn').disabled = false;
+                
+                // Mostrar seções de configuração
+                document.getElementById('column-selection').style.display = 'block';
+                document.getElementById('data-format').style.display = 'block';
+            })
+            .catch(error => {
+                const errorDiv = document.createElement('div');
+                errorDiv.className = 'error-message';
+                errorDiv.textContent = '❌ Erro de conexão: ' + error.toString();
+                document.getElementById('preview-content').innerHTML = '';
+                document.getElementById('preview-content').appendChild(errorDiv);
+                document.getElementById('processBtn').disabled = true;
+            });
+        }
+        
+        function updateColumnSelection(columns, dtypes) {
+            // Checkboxes de seleção usando DOM APIs para prevenir XSS
+            const container = document.getElementById('column-checkboxes');
+            container.innerHTML = '';
+            
+            columns.forEach(col => {
+                const dtype = dtypes[col] || 'object';
+                
+                const columnDiv = document.createElement('div');
+                columnDiv.className = 'column-item';
+                
+                const label = document.createElement('label');
+                
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.name = 'selected_columns';
+                checkbox.value = col;
+                checkbox.checked = true;
+                checkbox.onchange = updateColumnOrder;
+                
+                const nameSpan = document.createElement('span');
+                nameSpan.className = 'column-name';
+                nameSpan.textContent = col;
+                
+                const typeSpan = document.createElement('span');
+                typeSpan.className = 'column-type';
+                typeSpan.textContent = '(' + dtype + ')';
+                
+                label.appendChild(checkbox);
+                label.appendChild(nameSpan);
+                label.appendChild(typeSpan);
+                columnDiv.appendChild(label);
+                container.appendChild(columnDiv);
+            });
+            
+            // Lista ordenável
+            updateColumnOrder();
+            
+            // Checkboxes de formatação usando DOM APIs
+            const dateContainer = document.getElementById('date-columns');
+            const numericContainer = document.getElementById('numeric-columns');
+            dateContainer.innerHTML = '';
+            numericContainer.innerHTML = '';
+            
+            columns.forEach(col => {
+                const dtype = dtypes[col] || 'object';
+                
+                // Date checkbox
+                const dateLabel = document.createElement('label');
+                const dateCheckbox = document.createElement('input');
+                dateCheckbox.type = 'checkbox';
+                dateCheckbox.name = 'date_columns';
+                dateCheckbox.value = col;
+                dateLabel.appendChild(dateCheckbox);
+                dateLabel.appendChild(document.createTextNode(col));
+                dateContainer.appendChild(dateLabel);
+                
+                // Numeric checkbox
+                const numericLabel = document.createElement('label');
+                const numericCheckbox = document.createElement('input');
+                numericCheckbox.type = 'checkbox';
+                numericCheckbox.name = 'numeric_columns';
+                numericCheckbox.value = col;
+                numericCheckbox.checked = dtype.includes('int') || dtype.includes('float');
+                numericLabel.appendChild(numericCheckbox);
+                numericLabel.appendChild(document.createTextNode(col));
+                numericContainer.appendChild(numericLabel);
+            });
+        }
+        
+        function updateColumnOrder() {
+            const checkboxes = document.querySelectorAll('input[name="selected_columns"]:checked');
+            const sortableList = document.getElementById('sortable-columns');
+            
+            sortableList.innerHTML = '';
+            checkboxes.forEach(checkbox => {
+                const li = document.createElement('li');
+                li.className = 'sortable-item';
+                li.draggable = true;
+                
+                const dragHandle = document.createElement('span');
+                dragHandle.className = 'drag-handle';
+                dragHandle.textContent = '⋮⋮';
+                
+                const labelSpan = document.createElement('span');
+                labelSpan.textContent = checkbox.value;
+                
+                const hiddenInput = document.createElement('input');
+                hiddenInput.type = 'hidden';
+                hiddenInput.name = 'column_order';
+                hiddenInput.value = checkbox.value;
+                
+                li.appendChild(dragHandle);
+                li.appendChild(labelSpan);
+                li.appendChild(hiddenInput);
+                sortableList.appendChild(li);
+            });
+            
+            // Adicionar funcionalidade de drag and drop
+            enableSortable();
+        }
+        
+        function enableSortable() {
+            const sortable = document.getElementById('sortable-columns');
+            let draggedElement = null;
+            
+            sortable.addEventListener('dragstart', function(e) {
+                draggedElement = e.target.closest('.sortable-item');
+                e.target.style.opacity = '0.5';
+            });
+            
+            sortable.addEventListener('dragend', function(e) {
+                e.target.style.opacity = '';
+                draggedElement = null;
+            });
+            
+            sortable.addEventListener('dragover', function(e) {
+                e.preventDefault();
+            });
+            
+            sortable.addEventListener('drop', function(e) {
+                e.preventDefault();
+                const dropTarget = e.target.closest('.sortable-item');
+                if (dropTarget && dropTarget !== draggedElement) {
+                    const rect = dropTarget.getBoundingClientRect();
+                    const dropY = e.clientY;
+                    const middle = rect.top + rect.height / 2;
+                    
+                    if (dropY < middle) {
+                        dropTarget.parentNode.insertBefore(draggedElement, dropTarget);
+                    } else {
+                        dropTarget.parentNode.insertBefore(draggedElement, dropTarget.nextSibling);
+                    }
+                }
+            });
+        }
+        
+        // Carregar preview inicial
+        previewData();
+    </script>
+</body>
+</html>
